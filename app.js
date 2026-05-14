@@ -4,70 +4,257 @@
   const SCENARIOS = window.RANGES_DATA.scenarios;
   const SR_KEY = 'lhe_pf_trainer_v1';
 
-  /* ---------- scenario semantics ---------- */
-  // Map sheet name to friendly position
-  const POS = {
-    'LJ':  'LJ (UTG, first to act)',
-    'HJ':  'HJ (MP)',
-    'CO':  'CO',
-    'BU':  'BTN',
-    'SB':  'SB',
-    'BB':  'BB',
-    'HU':  'Heads-Up',
-    '3H BTN': 'BTN (3-handed)',
-    '3H SB':  'SB (3-handed)',
-    '3H BB':  'BB (3-handed)',
+  /* ---------- scenario semantics ----------
+   *
+   * Conventions:
+   *   - Raises are written as 2!, 3!, 4! (open, 3-bet, 4-bet).
+   *   - "You're [SEAT]. Action?" when hero is first to act (LJ in 6-max,
+   *     BTN 3-handed, SB heads-up).
+   *   - "Folds to you in [SEAT]. Action?" when it folds around to hero
+   *     with no opening action.
+   *   - Otherwise: "You're [SEAT]. [comma-separated action history]. Action?"
+   *     — hero's own actions use "you" instead of the seat name.
+   *   - Grouped folds: "LJ-HJ fold". Single fold: "LJ folds".
+   *   - "Folds to X who 3!" when several positions fold before X acts.
+   */
+  const POS_ORDER_6 = ['LJ', 'HJ', 'CO', 'BU', 'SB', 'BB'];
+  const SEAT = {
+    LJ: 'LJ', HJ: 'HJ', CO: 'CO', BU: 'BTN', SB: 'SB', BB: 'BB',
+  };
+  const POS_HEADER = {
+    LJ: 'LJ', HJ: 'HJ', CO: 'CO', BU: 'BTN', SB: 'SB', BB: 'BB',
+    HU: 'Heads-Up', '3H BTN': 'BTN (3-handed)', '3H SB': 'SB (3-handed)', '3H BB': 'BB (3-handed)',
   };
 
-  // Given (sheet, label), return prose description + action set
-  // Action set determines whether the "passive" choice is fold or check.
+  function foldGroup(seats) {
+    if (!seats.length) return null;
+    if (seats.length === 1) return `${SEAT[seats[0]]} folds`;
+    return `${seats.map(s => SEAT[s]).join('-')} fold`;
+  }
+  function before(seat) { return POS_ORDER_6.slice(0, POS_ORDER_6.indexOf(seat)); }
+  function between(a, b) { return POS_ORDER_6.slice(POS_ORDER_6.indexOf(a) + 1, POS_ORDER_6.indexOf(b)); }
+
+  // Compose "You're SEAT. <parts joined by ', '>. Action?"
+  // Capitalizes the first character of the first part (since it starts a new sentence).
+  function compose(hero, parts, opts = {}) {
+    const header = opts.prefix ? opts.prefix + ' ' : '';
+    const clean = parts.filter(Boolean);
+    if (clean.length === 0) return `${header}You're ${SEAT[hero] || hero}. Action?`;
+    clean[0] = clean[0].charAt(0).toUpperCase() + clean[0].slice(1);
+    return `${header}You're ${SEAT[hero] || hero}. ${clean.join(', ')}. Action?`;
+  }
+
+  // describe(scn) -> { prose, passiveAction, position }
   function describe(scn) {
     const sheet = scn.sheet, label = scn.label;
-    const lab = label.toLowerCase();
-    let prose = '';
-    let passiveAction = 'fold'; // default — most preflop spots
-    let position = POS[sheet] || sheet;
+    const lab = label.toLowerCase().replace(/\s+/g, ' ').trim();
+    let prose = '', passiveAction = 'fold', position = POS_HEADER[sheet] || sheet;
 
+    /* Heads-up */
     if (sheet === 'HU') {
-      if (lab.includes('sb open')) {
-        position = 'SB (Heads-Up)';
-        prose = 'Heads-up. You\'re in the SB. Action is on you.';
-      } else if (lab.includes('sb facing 3')) {
-        position = 'SB (Heads-Up)';
-        prose = 'Heads-up. You opened from the SB. BB 3-bet you. Action?';
-      } else if (lab.includes('bb defend')) {
-        position = 'BB (Heads-Up)';
-        prose = 'Heads-up. SB opened (raised). You\'re in the BB. Action?';
-      } else if (lab.includes('bb facing limp')) {
-        position = 'BB (Heads-Up)';
-        prose = 'Heads-up. SB limped (completed). You\'re in the BB. Action?';
-        passiveAction = 'check';
-      }
-    } else if (sheet.startsWith('3H')) {
-      prose = label.replace(/\(3 handed\)/i, '').replace(/\s+/g, ' ').trim();
-    } else if (lab.startsWith('open ')) {
-      prose = `Folded to you in the ${sheet}. Action?`;
-    } else if (lab.startsWith('vs.') || lab.startsWith('vs ')) {
-      const m = label.match(/Vs\.?\s+(\w+)\s+(\w+)/i);
-      if (m) prose = `${m[1]} ${m[2].toLowerCase()}ed. You're in the ${sheet}. Action?`;
-      else prose = label;
-    } else if (lab.startsWith('3!')) {
-      const m = label.match(/3!\s+vs\.?\s+(\w+)\s+open/i);
-      if (m) prose = `${m[1]} opened. You're in the ${sheet}. (3-bet study chart.) Action?`;
-      else prose = label;
-    } else if (lab.startsWith('4!')) {
-      prose = `${label} — you're in the ${sheet}. Action?`;
-    } else if (lab.startsWith('hu vs')) {
-      const m = label.match(/HU vs\.\s*(.+?)\s*3!/i);
-      const who = m ? m[1].trim() : 'opponent';
-      prose = `You opened from ${sheet}. ${who} 3-bet you (everyone else folded). Action?`;
-    } else if (lab.startsWith('facing')) {
-      // Multi-way cold-call spots
-      prose = `You opened from ${sheet}. ${label}. Action?`;
-    } else {
-      prose = label;
+      position = 'Heads-Up';
+      if (lab === 'sb open') return { prose: "Heads-up. You're SB. Action?", passiveAction, position };
+      if (lab === 'sb facing 3!') return { prose: "Heads-up. You're SB. You 2!, BB 3!. Action?", passiveAction, position };
+      if (lab === 'bb defend open') return { prose: "Heads-up. You're BB. SB 2!. Action?", passiveAction, position };
+      if (lab === 'bb facing limp') return { prose: "Heads-up. You're BB. SB limps. Action?", passiveAction: 'check', position };
+      return { prose: label, passiveAction, position };
     }
-    return { prose, passiveAction, position };
+
+    /* 3-handed (BTN, SB, BB; BTN acts first preflop) */
+    if (sheet.startsWith('3H')) {
+      const seat = sheet === '3H BTN' ? 'BTN' : (sheet === '3H SB' ? 'SB' : 'BB');
+      const PRE = '3-handed.';
+      if (lab.startsWith('btn open')) return { prose: `${PRE} You're BTN. Action?`, passiveAction, position };
+      if (lab.startsWith('sb open (3 handed)')) return { prose: `${PRE} You're SB. BTN folds. Action?`, passiveAction, position };
+      if (lab.includes('sb facing btn open')) return { prose: `${PRE} You're SB. BTN 2!. Action?`, passiveAction, position };
+      if (lab.includes('sb open facing bb 3! and btn 4!')) return { prose: `${PRE} You're SB. BTN folds, you 2!, BB 3!, BTN can't act (already folded). Action?`, passiveAction, position }; // weird label, but keep
+      if (lab.includes('sb open facing bb 3!')) return { prose: `${PRE} You're SB. BTN folds, you 2!, BB 3!. Action?`, passiveAction, position };
+      if (lab.includes('sb called btn open facing bb 3! and btn 4!')) return { prose: `${PRE} You're SB. BTN 2!, you call, BB 3!, BTN 4!. Action?`, passiveAction, position };
+      if (lab.includes('sb called btn open facing bb 3! and btn call')) return { prose: `${PRE} You're SB. BTN 2!, you call, BB 3!, BTN calls. Action?`, passiveAction, position };
+      if (lab.includes('btn facing sb 3! and bb call')) return { prose: `${PRE} You're BTN. You 2!, SB 3!, BB calls. Action?`, passiveAction, position };
+      if (lab.includes('btn facing sb 3! and bb folded')) return { prose: `${PRE} You're BTN. You 2!, SB 3!, BB folds. Action?`, passiveAction, position };
+      if (lab.includes('btn facing sb call and bb 3!')) return { prose: `${PRE} You're BTN. You 2!, SB calls, BB 3!. Action?`, passiveAction, position };
+      if (lab.includes('btn facing sb 3! and bb 4!')) return { prose: `${PRE} You're BTN. You 2!, SB 3!, BB 4!. Action?`, passiveAction, position };
+      if (lab.includes('bb facing btn open and sb fold')) return { prose: `${PRE} You're BB. BTN 2!, SB folds. Action?`, passiveAction, position };
+      if (lab.includes('bb facing btn open and sb 3!')) return { prose: `${PRE} You're BB. BTN 2!, SB 3!. Action?`, passiveAction, position };
+      if (lab.includes('bb facing btn open and sb call')) return { prose: `${PRE} You're BB. BTN 2!, SB calls. Action?`, passiveAction, position };
+      if (lab.includes('bb facing sb open')) return { prose: `${PRE} You're BB. BTN folds, SB 2!. Action?`, passiveAction, position };
+      if (lab.includes('bb facing sb limp')) return { prose: `${PRE} You're BB. BTN folds, SB limps. Action?`, passiveAction: 'check', position };
+      return { prose: `${PRE} ${label}`, passiveAction, position };
+    }
+
+    /* 6-max */
+    const hero = sheet; // LJ, HJ, CO, BU, SB, BB
+    const heroSeat = SEAT[hero];
+
+    // "Open X" — hero is first to act in this sheet's slot
+    if (lab.startsWith('open ')) {
+      if (hero === 'LJ') return { prose: `You're LJ. Action?`, passiveAction, position };
+      return { prose: `Folds to you in ${heroSeat}. Action?`, passiveAction, position };
+    }
+
+    // "Vs. X open and Y call" (BB tabs) — opener 2!s, caller calls, then folds to hero
+    let m = label.match(/^Vs\.?\s+(\w+)\s+open and (\w+)\s+call$/i);
+    if (m) {
+      const opener = m[1].toUpperCase(), caller = m[2].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      const betweenOC = between(opener, caller); if (betweenOC.length) parts.push(foldGroup(betweenOC));
+      parts.push(`${SEAT[caller]} calls`);
+      const betweenCH = between(caller, hero); if (betweenCH.length) parts.push(foldGroup(betweenCH));
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "Vs. X open and Y 3!" (BB tabs)
+    m = label.match(/^Vs\.?\s+(\w+)\s+open and (\w+)\s+3!$/i);
+    if (m) {
+      const opener = m[1].toUpperCase(), threeb = m[2].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      const betweenOT = between(opener, threeb); if (betweenOT.length) parts.push(foldGroup(betweenOT));
+      parts.push(`folds to ${SEAT[threeb]} who 3!`); // covers when betweenOT is non-empty too — extra explicitness is ok
+      // actually if betweenOT is empty, prefer "X 3!" not "folds to X who 3!"
+      // re-do cleanly:
+      parts.length = 0;
+      if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      if (betweenOT.length) parts.push(`folds to ${SEAT[threeb]} who 3!`);
+      else parts.push(`${SEAT[threeb]} 3!`);
+      const betweenTH = between(threeb, hero); if (betweenTH.length) parts.push(foldGroup(betweenTH));
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "Vs. X open and in position 3!" — some unspecified IP player 3!s
+    m = label.match(/^Vs\.?\s+(\w+)\s+open and in position 3!$/i);
+    if (m) {
+      const opener = m[1].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      parts.push(`an in-position player 3!s`);
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "Vs. X open" (defending an open)
+    m = label.match(/^Vs\.?\s+(\w+)\s+open$/i);
+    if (m) {
+      const opener = m[1].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      const betweenOH = between(opener, hero);
+      if (betweenOH.length) parts.push(foldGroup(betweenOH));
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "3! Vs X open" (hero is considering 3-betting)
+    m = label.match(/^3!\s+Vs\.?\s+(\w+)\s+open$/i);
+    if (m) {
+      const opener = m[1].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      const betweenOH = between(opener, hero); if (betweenOH.length) parts.push(foldGroup(betweenOH));
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "4! Vs X open and Y 3!" (hero is considering 4-betting)
+    m = label.match(/^4!\s+Vs\.?\s+(\w+)\s+open and (\w+)\s+3!$/i);
+    if (m) {
+      const opener = m[1].toUpperCase(), threeb = m[2].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      const betweenOT = between(opener, threeb);
+      if (betweenOT.length) parts.push(`folds to ${SEAT[threeb]} who 3!`);
+      else parts.push(`${SEAT[threeb]} 3!`);
+      const betweenTH = between(threeb, hero); if (betweenTH.length) parts.push(foldGroup(betweenTH));
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "4! when facing a X open and a 3!" (no specific 3-bettor named — SB/BU charts)
+    if (lab.startsWith('4! when facing')) {
+      const op = lab.includes('lj open') ? 'LJ'
+               : lab.includes('hj open') ? 'HJ'
+               : lab.includes('co open') ? 'CO'
+               : lab.includes('bu open') ? 'BU' : null;
+      const parts = [];
+      if (op) {
+        const beforeOp = before(op); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+        parts.push(`${SEAT[op]} 2!`);
+        parts.push(`someone 3!`);
+      } else {
+        parts.push(`someone 2!, someone 3!`);
+      }
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "HU vs X 3!" — hero opened, then X 3!s. "HU" here means heads-up post-action.
+    if (lab.startsWith('hu vs')) {
+      m = label.match(/HU vs\.?\s*(.+?)\s*3!/i);
+      const who = m ? m[1].trim().replace(/-/g, ' or ').replace(/BU/i, 'BTN') : 'an opponent';
+      const parts = [];
+      const beforeHero = before(hero); if (beforeHero.length) parts.push(foldGroup(beforeHero));
+      parts.push(`you 2!`);
+      parts.push(`folds to ${who} who 3!`);
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "Facing 3! and a 4!" — hero opened, someone 3!, someone 4!
+    if (/^facing\s+3!\s+and\s+a\s+4!$/i.test(lab)) {
+      const parts = [];
+      const beforeHero = before(hero); if (beforeHero.length) parts.push(foldGroup(beforeHero));
+      parts.push(`you 2!, someone 3!, another player 4!`);
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "Facing 3! and a BB call" — hero opened, someone 3!, BB called
+    if (/^facing\s+3!\s+and\s+a\s+bb\s+call$/i.test(lab)) {
+      const parts = [];
+      const beforeHero = before(hero); if (beforeHero.length) parts.push(foldGroup(beforeHero));
+      parts.push(`you 2!, someone 3!, BB calls`);
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // "Facing 3! and a 4! From blinds (call 100%)" — BU specific
+    if (lab.includes('from blinds')) {
+      const parts = [];
+      const beforeHero = before(hero); if (beforeHero.length) parts.push(foldGroup(beforeHero));
+      parts.push(`you 2!, a blind 3!, the other blind 4!`);
+      return { prose: compose(hero, parts) + ' (chart: call 100%)', passiveAction, position };
+    }
+
+    // "Facing 3! and 4! and ... call(s)" — heavy multiway cold-call spots
+    if (lab.startsWith('facing 3! and 4!')) {
+      let callDesc = null;
+      if (lab.includes('bu and bb calls')) callDesc = 'BTN and BB call';
+      else if (lab.includes('bu and sb calls')) callDesc = 'BTN and SB call';
+      else if (lab.includes('both blinds call')) callDesc = 'both blinds call';
+      else if (lab.includes('a bu call')) callDesc = 'BTN calls';
+      else if (lab.includes('sb or bb call')) callDesc = 'SB or BB calls';
+      const parts = [];
+      const beforeHero = before(hero); if (beforeHero.length) parts.push(foldGroup(beforeHero));
+      parts.push(`you 2!, someone 3!, someone 4!`);
+      if (callDesc) parts.push(callDesc);
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // SB "after we flat" — hero called opener, BB 3!, opener 4!
+    m = label.match(/Vs\.\s*BB 3! and (\w+)\s+4! after we flat the (\w+)\s+2!/i);
+    if (m) {
+      const opener = m[1].toUpperCase();
+      const parts = [];
+      const beforeOp = before(opener); if (beforeOp.length) parts.push(foldGroup(beforeOp));
+      parts.push(`${SEAT[opener]} 2!`);
+      const betweenOH = between(opener, hero); if (betweenOH.length) parts.push(foldGroup(betweenOH));
+      parts.push(`you call`, `BB 3!`, `${SEAT[opener]} 4!`);
+      return { prose: compose(hero, parts), passiveAction, position };
+    }
+
+    // Fallback
+    return { prose: `You're ${heroSeat}. ${label}. Action?`, passiveAction, position };
   }
 
   /* ---------- hand utilities ---------- */
@@ -153,16 +340,61 @@
   }
 
   /* ---------- scenario / card selection ---------- */
-  function pickRandomCard(allowFoldCards = true) {
-    // Bias to non-fold cards by sampling many candidates and preferring in-range hands.
-    for (let tries = 0; tries < 30; tries++) {
+  // For scenarios that presuppose hero already acted (e.g. hero opened, now facing
+  // a 3-bet), return the predecessor range hero must have been in. Hands outside
+  // that range never reach the scenario and shouldn't appear in random drills.
+  function getPredecessorRange(scn) {
+    const sheet = scn.sheet;
+    const lab = scn.label.toLowerCase().trim();
+    // 6-max: hero opened → must be in sheet's Open range
+    const heroOpened = (
+      lab.startsWith('hu vs') ||
+      lab.startsWith('facing ')
+    );
+    if (heroOpened && !sheet.startsWith('3H') && sheet !== 'HU') {
+      const open = SCENARIOS.find(s => s.sheet === sheet && s.label.toLowerCase().startsWith('open '));
+      return open ? open.ranges : null;
+    }
+    // HU SB facing 3! → must be in HU SB Open range
+    if (sheet === 'HU' && lab === 'sb facing 3!') {
+      const open = SCENARIOS.find(s => s.sheet === 'HU' && s.label.toLowerCase() === 'sb open');
+      return open ? open.ranges : null;
+    }
+    // 3-handed BTN scenarios where BTN opened
+    if (sheet === '3H BTN' && lab.startsWith('btn facing')) {
+      const open = SCENARIOS.find(s => s.sheet === '3H BTN' && s.label.toLowerCase().startsWith('btn open'));
+      return open ? open.ranges : null;
+    }
+    // 3-handed SB open facing BB 3! (and follow-ups)
+    if (sheet === '3H SB' && lab.startsWith('sb open facing')) {
+      const open = SCENARIOS.find(s => s.sheet === '3H SB' && s.label.toLowerCase().startsWith('sb open (3 handed)'));
+      return open ? open.ranges : null;
+    }
+    return null;
+  }
+
+  function isShowable(scn, hand) {
+    const r = scn.ranges[hand];
+    if (!r) return false;
+    const pred = getPredecessorRange(scn);
+    if (pred) {
+      const pr = pred[hand];
+      if (!pr) return false;
+      // Hand must have been in predecessor (open) range with non-trivial frequency.
+      if (pr.raise + pr.call < 0.05) return false;
+      return true;
+    }
+    // Defensive scenario with no predecessor: skip pure-fold hands so drills stay interesting.
+    return r.raise + r.call > 0.05;
+  }
+
+  function pickRandomCard() {
+    for (let tries = 0; tries < 100; tries++) {
       const scn = SCENARIOS[Math.floor(Math.random() * SCENARIOS.length)];
       const hand = ALL_HANDS[Math.floor(Math.random() * 169)];
-      const r = scn.ranges[hand];
-      if (!r) continue;
-      const inRange = r.raise + r.call > 0.2;
-      if (inRange || allowFoldCards) return { scn, hand };
+      if (isShowable(scn, hand)) return { scn, hand };
     }
+    // Fallback: any scenario, any hand
     const scn = SCENARIOS[Math.floor(Math.random() * SCENARIOS.length)];
     return { scn, hand: ALL_HANDS[Math.floor(Math.random() * 169)] };
   }
@@ -232,14 +464,18 @@
     panel.appendChild(handDisplay);
     panel.appendChild(el('div', { class: 'hand-code' }, 'Hand: ' + hand));
 
-    // Action buttons — three options always
+    // Action buttons. In open scenarios (no prior raise) calling = limp.
+    // In BB-facing-limp there's no "call" — only Check or Raise.
+    const noPriorRaise = !desc.prose.includes('2!');
     const actLabels = {
       raise: 'Raise',
-      call: 'Call' + (desc.prose.toLowerCase().includes('folded to you') ? ' (limp)' : ''),
+      call: 'Call' + (noPriorRaise ? ' (limp)' : ''),
       fold: 'Fold',
       check: 'Check',
     };
-    const actSet = ['raise', 'call', actions.passive];
+    const actSet = actions.passive === 'check'
+      ? ['raise', 'check']
+      : ['raise', 'call', actions.passive];
     const btnRow = el('div', { class: 'action-buttons' });
     for (const a of actSet) {
       btnRow.appendChild(el('button', {
@@ -354,7 +590,7 @@
     form.appendChild(el('label', {}, 'Position / sheet'));
     const sheets = [...new Set(SCENARIOS.map(s => s.sheet))];
     const sheetSel = el('select');
-    for (const sh of sheets) sheetSel.appendChild(el('option', { value: sh }, POS[sh] || sh));
+    for (const sh of sheets) sheetSel.appendChild(el('option', { value: sh }, POS_HEADER[sh] || sh));
     sheetSel.value = pickedScn.sheet;
     form.appendChild(sheetSel);
 
