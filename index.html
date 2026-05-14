@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6-max Limit Hold'em — Preflop Trainer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>6-max Limit Hold'em Preflop Trainer</h1>
+    <nav>
+      <button class="mode-btn" data-mode="study">Study (SR)</button>
+      <button class="mode-btn" data-mode="random">Random</button>
+      <button class="mode-btn" data-mode="pick">Pick Scenario</button>
+      <button class="mode-btn" data-mode="stats">Stats</button>
+    </nav>
+  </header>
+  <main id="main"></main>
+  <footer>
+    <span id="session-stats"></span>
+    <span class="legend">Colors: <span class="sw raise"></span>raise <span class="sw call"></span>call <span class="sw fold"></span>fold</span>
+  </footer>
+</div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
