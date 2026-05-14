@@ -272,13 +272,31 @@
     return out;
   })();
 
-  // Render a hand into two suited cards
+  // Render a hand into two cards with randomized suits (so visuals don't always
+  // show suited hands as double-spade etc.).
+  const SUITS = ['♠', '♥', '♦', '♣']; // ♠ ♥ ♦ ♣
+  function pickSuit() { return SUITS[Math.floor(Math.random() * 4)]; }
+  function pickTwoDistinctSuits() {
+    const s1 = pickSuit();
+    let s2; do { s2 = pickSuit(); } while (s2 === s1);
+    return [s1, s2];
+  }
   function handToCards(hand) {
     const r1 = hand[0], r2 = hand[1];
     const suit = hand[2];
-    if (!suit) return [{rank: r1, suit: '♠'}, {rank: r2, suit: '♥'}]; // pair
-    if (suit === 's') return [{rank: r1, suit: '♠'}, {rank: r2, suit: '♠'}];
-    return [{rank: r1, suit: '♠'}, {rank: r2, suit: '♥'}]; // offsuit
+    if (!suit) {
+      // Pair — two distinct random suits.
+      const [s1, s2] = pickTwoDistinctSuits();
+      return [{rank: r1, suit: s1}, {rank: r2, suit: s2}];
+    }
+    if (suit === 's') {
+      // Suited — both cards share one random suit.
+      const s = pickSuit();
+      return [{rank: r1, suit: s}, {rank: r2, suit: s}];
+    }
+    // Offsuit — two distinct random suits.
+    const [s1, s2] = pickTwoDistinctSuits();
+    return [{rank: r1, suit: s1}, {rank: r2, suit: s2}];
   }
 
   // Determine which actions are "active" in a scenario (raise/call/passive non-zero somewhere)
@@ -479,12 +497,20 @@
     const actSet = actions.passive === 'check'
       ? ['raise', 'check']
       : ['raise', 'call', actions.passive];
+    // 4-bet cap: when the action sequence has reached 4! by someone else,
+    // raising is no longer legal (Limit Hold'em caps at 4 bets per round).
+    const capped = /\b4!/.test(desc.prose);
     const btnRow = el('div', { class: 'action-buttons' });
     for (const a of actSet) {
-      btnRow.appendChild(el('button', {
-        class: 'act-btn',
-        onclick: () => handleAnswer(a),
-      }, actLabels[a]));
+      const isCapped = (a === 'raise' && capped);
+      const props = { class: 'act-btn' + (isCapped ? ' capped' : '') };
+      if (!isCapped) props.onclick = () => handleAnswer(a);
+      const btn = el('button', props, actLabels[a]);
+      if (isCapped) {
+        btn.disabled = true;
+        btn.title = '4-bet cap reached — raise is not a legal action';
+      }
+      btnRow.appendChild(btn);
     }
     panel.appendChild(btnRow);
 

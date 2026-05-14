@@ -47,6 +47,8 @@ footer { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border
 .act-btn.correct { background: var(--good); color: #000; border-color: var(--good); }
 .act-btn.wrong { background: var(--bad); color: #fff; border-color: var(--bad); }
 .act-btn:disabled { cursor: default; }
+.act-btn.capped { opacity: 0.32; cursor: not-allowed; background: var(--panel); }
+.act-btn.capped:hover { background: var(--panel); }
 
 /* answer panel */
 .answer { margin-top: 20px; padding: 16px; background: var(--panel-2); border-radius: 8px; }
