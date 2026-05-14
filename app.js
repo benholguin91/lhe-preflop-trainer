@@ -1,7 +1,10 @@
 /* 6-max Limit Hold'em Preflop Trainer */
 (() => {
   const RANKS = ['A','K','Q','J','T','9','8','7','6','5','4','3','2'];
-  const SCENARIOS = window.RANGES_DATA.scenarios;
+  // Restrict the trainer to 6-max scenarios (drop HU and 3-handed sheets).
+  const SCENARIOS = window.RANGES_DATA.scenarios.filter(
+    s => !s.sheet.startsWith('3H') && s.sheet !== 'HU'
+  );
   const SR_KEY = 'lhe_pf_trainer_v1';
 
   /* ---------- scenario semantics ----------
